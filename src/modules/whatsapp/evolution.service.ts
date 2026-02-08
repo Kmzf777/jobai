@@ -108,12 +108,26 @@ export class EvolutionService {
   }
 
   /**
-   * Split text into multiple messages for more natural conversation
-   * Separates by double newlines (paragraphs) or long sentences
-   */
+ * Split text into multiple messages for more natural conversation
+ * Separates by double newlines (paragraphs) or long sentences
+ */
   splitTextIntoMessages(text: string, maxLength: number = 200): string[] {
-    // First, split by double newlines (paragraphs)
-    const paragraphs = text.split(/\n\n+/).filter((p) => p.trim());
+    // Normalize all variations of newlines that AI might generate
+    // The AI sometimes returns literal \n\n instead of actual newlines
+    let normalizedText = text
+      // Handle escaped variations first (most specific)
+      .replace(/\\\\n\\\\n/g, '\n\n')
+      .replace(/\\\\n/g, '\n')
+      // Handle literal backslash-n sequences  
+      .replace(/\\n\\n/g, '\n\n')
+      .replace(/\\n/g, '\n')
+      // Clean up any weird spacing around newlines
+      .replace(/\n\s*\n/g, '\n\n')
+      // Remove excessive newlines (more than 2)
+      .replace(/\n{3,}/g, '\n\n');
+
+    // Split by double newlines (paragraphs)
+    const paragraphs = normalizedText.split(/\n\n+/).filter((p) => p.trim());
 
     const messages: string[] = [];
 
@@ -259,6 +273,62 @@ export class EvolutionService {
         to: phoneNumber,
         error: error.message,
       });
+    }
+  }
+
+  /**
+   * Send an image via WhatsApp (base64)
+   * @param phoneNumber - The recipient phone number
+   * @param imageBase64 - The base64 encoded image data
+   * @param caption - Optional caption for the image
+   * @param mimetype - The image mimetype (default: image/jpeg)
+   */
+  async sendImage(
+    phoneNumber: string,
+    imageBase64: string,
+    caption?: string,
+    mimetype: string = 'image/jpeg'
+  ): Promise<SendMessageResult> {
+    const jid = createWhatsAppJid(phoneNumber);
+
+    logger.debug('Sending image', {
+      to: phoneNumber,
+      captionLength: caption?.length || 0,
+      mimetype,
+    });
+
+    try {
+      const response = await this.client.post(
+        `/message/sendMedia/${this.instanceName}`,
+        {
+          number: jid,
+          mediatype: 'image',
+          mimetype: mimetype,
+          caption: caption || '',
+          media: imageBase64,
+        }
+      );
+
+      logger.info('Image sent successfully', {
+        to: phoneNumber,
+        messageId: response.data?.key?.id,
+      });
+
+      return {
+        success: true,
+        messageId: response.data?.key?.id,
+      };
+    } catch (error: any) {
+      logger.error('Error sending image', {
+        to: phoneNumber,
+        error: error.message,
+        response: error.response?.data,
+      });
+
+      return {
+        success: false,
+        error: error.response?.data?.message || error.message,
+      };
     }
   }
 

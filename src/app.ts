@@ -2,6 +2,7 @@ import express, { Express, Request, Response, NextFunction } from 'express';
 import routes from './routes/index.js';
 import { errorHandler } from './shared/middleware/error-handler.js';
 import { createLogger } from './shared/utils/logger.js';
+import { getPaymentService } from './modules/payment/payment.service.js';
 
 const logger = createLogger('app');
 
@@ -34,7 +35,16 @@ export function createApp(): Express {
   });
 
   // Error handling middleware
+  // Error handling middleware
   app.use(errorHandler);
+
+  // Initialize Payment Service Scheduler
+  const paymentService = getPaymentService();
+  setInterval(() => {
+    paymentService.checkPendingVerifications().catch(err => {
+      logger.error('Error in payment verification scheduler', { error: err });
+    });
+  }, 60 * 60 * 1000); // Check every hour
 
   return app;
 }

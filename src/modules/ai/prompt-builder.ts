@@ -5,7 +5,6 @@ import { ConversationMessage } from '../conversation/conversation.repository.js'
 export interface PromptBuilderParams {
   context: ConversationContext;
   userMessage: string;
-  availableSlots?: string[];
 }
 
 export interface BuiltPrompt {
@@ -18,7 +17,7 @@ export interface BuiltPrompt {
  * Builds the complete prompt for Gemini API
  */
 export function buildPrompt(params: PromptBuilderParams): BuiltPrompt {
-  const { context, userMessage, availableSlots } = params;
+  const { context, userMessage } = params;
   const { lead, history, isFirstContact } = context;
 
   // Build system prompt with context
@@ -28,7 +27,6 @@ export function buildPrompt(params: PromptBuilderParams): BuiltPrompt {
     leadCompany: lead.company,
     leadInterest: lead.interest,
     isFirstContact,
-    availableSlots,
   });
 
   const systemPrompt = contextSection

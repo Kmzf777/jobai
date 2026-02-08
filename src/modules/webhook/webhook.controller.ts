@@ -9,6 +9,9 @@ import { createLogger } from '../../shared/utils/logger.js';
 import { asyncHandler } from '../../shared/middleware/error-handler.js';
 import { getEvolutionService } from '../whatsapp/evolution.service.js';
 import { getAudioService } from '../ai/audio.service.js';
+import { getPdfService } from '../ai/pdf.service.js';
+import { getConversationService } from '../conversation/conversation.service.js';
+import { getLeadService } from '../lead/lead.service.js';
 
 const logger = createLogger('webhook-controller');
 
@@ -47,9 +50,28 @@ export class WebhookController {
       return;
     }
 
+    // Check if this is a message from the human operator (fromMe = true)
+    if (message.isFromMe) {
+      // Just log the message from operator, no special handling needed anymore
+      this.logHumanMessage(message.phoneNumber, message.content);
+      return;
+    }
+
     // Handle audio messages - transcribe first
     if (message.content === '[audio]') {
       this.handleAudioMessage(payload, message.phoneNumber, message.pushName);
+      return;
+    }
+
+    // Handle image messages
+    if (message.content === '[image]') {
+      this.handleImageMessage(payload, message.phoneNumber, message.pushName);
+      return;
+    }
+
+    // Handle PDF messages - extract text first
+    if (message.content === '[pdf]') {
+      this.handlePdfMessage(payload, message.phoneNumber, message.pushName);
       return;
     }
 
@@ -63,6 +85,30 @@ export class WebhookController {
         });
       });
   };
+
+  /**
+   * Log message sent by human operator
+   */
+  private async logHumanMessage(phoneNumber: string, content: string): Promise<void> {
+    try {
+      const leadService = getLeadService();
+      const conversationService = getConversationService();
+
+      // Get or create lead
+      const lead = await leadService.getOrCreateFromMessage(phoneNumber);
+
+      // Save the human message as 'assistant' (so it appears in conversation history)
+      await conversationService.saveAssistantMessage(lead.id, content);
+
+      logger.info('Human message logged', {
+        leadId: lead.id,
+        phoneNumber,
+        messageContent: content.substring(0, 50),
+      });
+    } catch (error) {
+      logger.error('Error logging human operator message', { phoneNumber, error });
+    }
+  }
 
   /**
    * Handle audio message: download, transcribe, and process as text
@@ -90,7 +136,7 @@ export class WebhookController {
         return;
       }
 
-      // 2. Transcribe audio using Gemini
+      // 2. Transcribe audio using OpenAI
       const audioService = getAudioService();
       const transcription = await audioService.transcribeAudio(
         mediaData.base64,
@@ -119,6 +165,113 @@ export class WebhookController {
       );
     } catch (error) {
       logger.error('Error processing audio message', { phoneNumber, error });
+    }
+  }
+
+  /**
+   * Handle image message: download and process with Vision
+   */
+  private async handleImageMessage(
+    payload: EvolutionWebhookPayload,
+    phoneNumber: string,
+    pushName?: string
+  ): Promise<void> {
+    const messageId = payload.data.key.id;
+
+    logger.info('Processing image message', { phoneNumber, messageId });
+
+    try {
+      // 1. Download image from Evolution API
+      const evolutionService = getEvolutionService();
+      const mediaData = await evolutionService.downloadMedia(messageId, phoneNumber);
+
+      if (!mediaData) {
+        logger.warn('Failed to download image, sending fallback message');
+        await evolutionService.sendMessage(
+          phoneNumber,
+          'Desculpa, não consegui baixar a imagem. Pode reenviar? 🙏'
+        );
+        return;
+      }
+
+      logger.info('Image downloaded, passing to service', {
+        phoneNumber,
+        mimetype: mediaData.mimetype,
+        dataLength: mediaData.base64.length
+      });
+
+      // 2. Process message with empty text but with media data
+      await this.service.handleIncomingMessage(
+        phoneNumber,
+        '', // Empty text for image-only message (can be captioned later if needed)
+        pushName,
+        {
+          data: mediaData.base64,
+          mimetype: mediaData.mimetype
+        }
+      );
+    } catch (error) {
+      logger.error('Error processing image message', { phoneNumber, error });
+    }
+  }
+
+  /**
+   * Handle PDF message: download, extract text, and process
+   */
+  private async handlePdfMessage(
+    payload: EvolutionWebhookPayload,
+    phoneNumber: string,
+    pushName?: string
+  ): Promise<void> {
+    const messageId = payload.data.key.id;
+
+    logger.info('Processing PDF message', { phoneNumber, messageId });
+
+    try {
+      // 1. Download PDF from Evolution API
+      const evolutionService = getEvolutionService();
+      const mediaData = await evolutionService.downloadMedia(messageId, phoneNumber);
+
+      if (!mediaData) {
+        logger.warn('Failed to download PDF, sending fallback message');
+        await evolutionService.sendMessage(
+          phoneNumber,
+          'Desculpa, não consegui abrir o PDF. Pode me enviar o conteúdo em texto ou foto? 🙏'
+        );
+        return;
+      }
+
+      // 2. Extract text from PDF
+      const pdfService = getPdfService();
+      const extraction = await pdfService.extractText(mediaData.base64);
+
+      // If extraction failed OR returned no text (likely scanned PDF)
+      if (!extraction.success || !extraction.text || extraction.text.trim().length === 0) {
+        logger.warn('Failed to extract PDF text (possibly scanned)', { error: extraction.error });
+
+        // CRITICAL STRATEGY: Ask for image instead!
+        await evolutionService.sendMessage(
+          phoneNumber,
+          'Não consegui ler o texto desse PDF (pode ser uma imagem digitalizada). 📸\n\nPor favor, tire um print ou foto dele e me mande aqui! Eu consigo ler imagens! 😉'
+        );
+        return;
+      }
+
+      logger.info('PDF text extracted, processing as message', {
+        phoneNumber,
+        pageCount: extraction.pageCount,
+        textLength: extraction.text.length,
+      });
+
+      // 3. Process extracted text as normal message with context prefix
+      const prefixedContent = `[Conteúdo do PDF enviado pelo usuário]:\n${extraction.text}`;
+      await this.service.handleIncomingMessage(
+        phoneNumber,
+        prefixedContent,
+        pushName
+      );
+    } catch (error) {
+      logger.error('Error processing PDF message', { phoneNumber, error });
     }
   }
 

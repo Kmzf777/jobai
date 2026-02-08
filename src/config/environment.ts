@@ -13,12 +13,13 @@ const envSchema = z.object({
   SUPABASE_URL: z.string().url(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
 
-  GEMINI_API_KEY: z.string().min(1),
-  GEMINI_MODEL: z.string().default('gemini-3-pro-preview'),
+  OPENAI_API_KEY: z.string().min(1),
+  OPENAI_MODEL: z.string().default('gpt-4o-mini'),
 
   EVOLUTION_API_URL: z.string().url(),
   EVOLUTION_API_KEY: z.string().min(1),
   EVOLUTION_INSTANCE_NAME: z.string().default('agentvistra'),
+  PAYMENT_VERIFICATION_NUMBER: z.string().optional(),
 
   MESSAGE_BUFFER_MS: z.string().transform(Number).default('15000'),
   DEFAULT_TIMEZONE: z.string().default('America/Sao_Paulo'),

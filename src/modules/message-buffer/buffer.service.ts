@@ -4,8 +4,18 @@ import { createLogger } from '../../shared/utils/logger.js';
 
 const logger = createLogger('buffer-service');
 
+export interface BufferItem {
+  type: 'text' | 'audio' | 'image';
+  content: string; // text content or empty for media-only
+  media?: {
+    data: string; // Base64
+    mimetype: string;
+  };
+  messageId?: string;
+}
+
 interface BufferEntry {
-  messages: string[];
+  items: BufferItem[];
   timer: NodeJS.Timeout | null;
   pushName?: string;
   isFirstMessage: boolean;
@@ -13,7 +23,7 @@ interface BufferEntry {
 
 export interface BufferedMessage {
   phoneNumber: string;
-  content: string;
+  items: BufferItem[];
   pushName?: string;
 }
 
@@ -44,7 +54,7 @@ export class MessageBufferService extends EventEmitter {
    * The timer resets with each new message.
    * @param isFirstMessage - Optional flag to indicate if this is the first message from this number (from DB check)
    */
-  addMessage(phoneNumber: string, content: string, pushName?: string, isFirstMessage?: boolean): void {
+  addMessage(phoneNumber: string, item: BufferItem, pushName?: string, isFirstMessage?: boolean): void {
     const existingEntry = this.buffer.get(phoneNumber);
 
     // Determine if this is truly a first message
@@ -58,16 +68,17 @@ export class MessageBufferService extends EventEmitter {
       }
 
       // Add message to existing entry
-      existingEntry.messages.push(content);
+      existingEntry.items.push(item);
       existingEntry.pushName = pushName || existingEntry.pushName;
 
       logger.debug(`Added message to buffer for ${phoneNumber}`, {
-        messageCount: existingEntry.messages.length,
+        messageCount: existingEntry.items.length,
+        type: item.type
       });
     } else {
       // Create new entry
       this.buffer.set(phoneNumber, {
-        messages: [content],
+        items: [item],
         timer: null,
         pushName,
         isFirstMessage: isFirstFromNumber,
@@ -75,6 +86,7 @@ export class MessageBufferService extends EventEmitter {
 
       logger.debug(`Created new buffer entry for ${phoneNumber}`, {
         isFirstMessage: isFirstFromNumber,
+        type: item.type
       });
     }
 
@@ -107,12 +119,8 @@ export class MessageBufferService extends EventEmitter {
       return;
     }
 
-    // Consolidate messages
-    const consolidatedContent = entry.messages.join('\n');
-
     logger.info(`Flushing buffer for ${phoneNumber}`, {
-      messageCount: entry.messages.length,
-      contentLength: consolidatedContent.length,
+      messageCount: entry.items.length,
     });
 
     // Clean up
@@ -124,7 +132,7 @@ export class MessageBufferService extends EventEmitter {
     // Emit event for processing
     const bufferedMessage: BufferedMessage = {
       phoneNumber,
-      content: consolidatedContent,
+      items: entry.items,
       pushName: entry.pushName,
     };
 

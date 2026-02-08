@@ -29,6 +29,8 @@ export interface EvolutionMessageData {
     };
     documentMessage?: {
       caption?: string;
+      mimetype?: string;
+      fileName?: string;
     };
     audioMessage?: {
       url?: string;
@@ -112,8 +114,12 @@ export function extractMessageContent(data: EvolutionMessageData): string | null
     return message.documentMessage.caption;
   }
 
-  // Document without caption - return marker for unsupported content
+  // Document without caption - check if PDF
   if (message.documentMessage) {
+    const mimetype = message.documentMessage.mimetype || '';
+    if (mimetype === 'application/pdf' || message.documentMessage.fileName?.toLowerCase().endsWith('.pdf')) {
+      return '[pdf]';
+    }
     return '[document]';
   }
 
@@ -139,10 +145,10 @@ export function processWebhookPayload(
 
   const { data } = payload;
 
-  // Ignore messages from the bot itself
-  if (data.key.fromMe) {
-    return null;
-  }
+  // Ignore messages from the bot itself (handled separately for takeover)
+  // if (data.key.fromMe) {
+  //   return null;
+  // }
 
   // Extract message content
   const content = extractMessageContent(data);
